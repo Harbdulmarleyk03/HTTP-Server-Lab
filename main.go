@@ -1,13 +1,17 @@
 package main 
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
+	"time"
 )
 
-func TCPServer() {
+const addr = ":8000"
+
+func main() {
 	fmt.Println("Basic TCP Server")
 	// Listen on TCP port 8000
 	listener, err := net.Listen("tcp", addr)
@@ -35,20 +39,46 @@ func handleConnection (conn net.Conn) {
 	// Shut down the connection.
 	defer conn.Close()
 	
-	buf := make([]byte, 1024)
-	n, err := conn.Read(buf)
-	if err != nil {
-    if err == io.EOF {
-        // Client closed the connection cleanly
-        return
-    }
-    log.Printf("Error reading from client: %v", err)
-    return
+	// Enable TCP keep-alive probes.
+	// The operating system periodically checks whether the remote
+	// TCP peer is still reachable.
+	if tcpConn, ok := conn.(*net.TCPConn); ok {
+		tcpConn.SetKeepAlive(true)
+		
+		// Set the interval between TCP keep-alive probes to 30 seconds.
+		tcpConn.SetKeepAlivePeriod(30 * time.Second)
 	}
-	// Always slice to the exact number of bytes read
-	data := buf[:n]
 
-	if _, err := conn.Write([]byte("Message received\n")); err != nil {
-		log.Printf("Error writing to client: %v", err)
+	buf := make([]byte, 1024)
+
+	// Keep reading from the same TCP connection until an error occurs
+	// or the client closes the connection.
+	for {
+
+	// Set a 60-second read deadline.
+    // Refresh it on every iteration so each new read gets its own timeout.
+		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+
+		n, err := conn.Read(buf)
+		if err != nil {
+    		if err == io.EOF {
+        		// Client closed the connection cleanly
+        		return
+    		}
+			if errors.Is(err, net.ErrClosed) {
+	        log.Println("Connection closed")
+    	    return
+    		}
+    		log.Printf("Error reading from client: %v", err)
+    		return
+		}
+		// Always slice to the exact number of bytes read
+		data := buf[:n]
+		response := fmt.Sprintf("Message received: %s\n", data)
+		if _, err := conn.Write([]byte(response)); err != nil {
+			log.Printf("Error writing to client: %v", err)
+			return
+		}
 	}
 }
+	
